@@ -1073,6 +1073,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ta
                 // After a crash or a failed load there is nothing to reload in place.
                 if tab.webView.url == nil, let item = tab.webView.backForwardList.currentItem {
                     tab.webView.go(to: item)
+                } else if req.bool("from_origin") == true {
+                    tab.webView.reloadFromOrigin()
                 } else {
                     tab.webView.reload()
                 }

@@ -1190,7 +1190,8 @@ impl App {
                 self.request(Request::FocusSet { mode: Mode::Nav });
                 self.ask_delete_space();
             }
-            "reload" => self.reload(),
+            "reload" => self.reload(false),
+            "reload-from-origin" => self.reload(true),
             "back" => self.back(),
             "forward" => self.forward(),
             "recent-tab" => self.recent_tab(),
@@ -1596,15 +1597,17 @@ impl App {
         }
     }
 
-    pub(crate) fn reload(&mut self) {
+    /// Reloads the page, or stops it while it loads. `from_origin` fetches
+    /// everything again and takes nothing from the cache.
+    pub(crate) fn reload(&mut self, from_origin: bool) {
         let Some(entry) = self.current().cloned() else { return };
         let Some(tab_id) = entry.tab_id else { return };
         self.message = None;
-        if entry.loading {
+        if entry.loading && !from_origin {
             self.request(Request::TabStop { tab_id });
         } else {
             self.tabs[self.selected].crashed = false;
-            self.request(Request::TabReload { tab_id });
+            self.request(Request::TabReload { tab_id, from_origin });
         }
     }
 
@@ -1708,7 +1711,8 @@ impl App {
             KeyCode::Char('x') => self.close_selected(),
             KeyCode::Char('H') => self.back(),
             KeyCode::Char('L') => self.forward(),
-            KeyCode::Char('r') => self.reload(),
+            KeyCode::Char('r') => self.reload(false),
+            KeyCode::Char('R') => self.reload(true),
             KeyCode::Char('J') => self.move_selected(1),
             KeyCode::Char('K') => self.move_selected(-1),
             KeyCode::Char('b') => self.toggle_sidebar(),
@@ -1867,7 +1871,7 @@ impl App {
                 } else if contains(layout.forward, col, row) {
                     self.forward();
                 } else if contains(layout.reload, col, row) {
-                    self.reload();
+                    self.reload(false);
                 } else if contains(layout.url, col, row) && self.edit.is_none() {
                     self.start_edit();
                 }

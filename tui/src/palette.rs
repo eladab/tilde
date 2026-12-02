@@ -27,6 +27,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("reopen-tab", "Reopen closed tab", "⇧⌘T"),
     ("recent-tab", "Switch to the tab used before", "⌃`"),
     ("reload", "Reload page", "⌘R"),
+    ("reload-from-origin", "Reload page from origin, past the cache", "⇧⌘R"),
     ("back", "Back", "⌘["),
     ("forward", "Forward", "⌘]"),
     ("find", "Find in page", "⌘F"),
@@ -298,7 +299,7 @@ impl App {
         let Some(action) = palette.items.get(palette.selected).map(|item| item.action.clone()) else { return };
         // What follows decides where the keys go, not the closing.
         let came_from_page = std::mem::take(&mut palette.return_to_page);
-        let acts_on_page = matches!(action, Action::Command("reload" | "back" | "forward" | "toggle-mute" | "toggle-blocking" | "toggle-pin" | "toggle-sidebar" | "sleep-others"));
+        let acts_on_page = matches!(action, Action::Command("reload" | "reload-from-origin" | "back" | "forward" | "toggle-mute" | "toggle-blocking" | "toggle-pin" | "toggle-sidebar" | "sleep-others"));
         self.close_palette();
         match action {
             Action::Tab { space, key } => {

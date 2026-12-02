@@ -88,7 +88,12 @@ pub enum Request {
     #[serde(rename = "tab.forward")]
     TabForward { tab_id: u64 },
     #[serde(rename = "tab.reload")]
-    TabReload { tab_id: u64 },
+    TabReload {
+        tab_id: u64,
+        /// Fetch the page and everything on it again, past the cache.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        from_origin: bool,
+    },
     #[serde(rename = "tab.stop")]
     TabStop { tab_id: u64 },
     #[serde(rename = "focus.set")]

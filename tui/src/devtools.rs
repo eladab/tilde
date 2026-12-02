@@ -1773,7 +1773,7 @@ impl App {
                 KeyCode::Char('J') => self.net_move(1),
                 KeyCode::Char('K') => self.net_move(-1),
                 KeyCode::Char('C') => self.net_copy_curl(),
-                KeyCode::Char('r') => self.reload(),
+                KeyCode::Char('r') => self.reload(false),
                 _ => {}
             }
             return;
@@ -1800,7 +1800,7 @@ impl App {
                 self.message = Some(if self.dev.net.preserve { "Requests are kept when the tab goes to another page." } else { "Requests are cleared when the tab goes to another page." }.into());
             }
             KeyCode::Char('C') => self.net_copy_curl(),
-            KeyCode::Char('r') => self.reload(),
+            KeyCode::Char('r') => self.reload(false),
             _ => {}
         }
     }
@@ -2029,7 +2029,7 @@ impl App {
         }
         if self.dev.net.late && column.height > 2 && row == column.y + 1 {
             // The notice offers a reload.
-            return self.reload();
+            return self.reload(false);
         }
         if column.height > 0 && row == column.y {
             if let Some((filter, _, _)) = self.net_chips().into_iter().find(|(_, x, width)| col >= *x && col < x + width) {

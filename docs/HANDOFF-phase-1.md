@@ -162,7 +162,7 @@ Requests (TUI → app):
 | `tab.close` | `tab_id` | |
 | `tab.activate` | `tab_id` | Swaps the visible web view |
 | `tab.navigate` | `tab_id`, `input` | Raw URL bar text; the app resolves URL vs. search. Reply includes the resolved `url` (added) |
-| `tab.back` / `tab.forward` / `tab.reload` / `tab.stop` | `tab_id` | |
+| `tab.back` / `tab.forward` / `tab.reload` / `tab.stop` | `tab_id` | `tab.reload` takes `from_origin` to go past the cache |
 | `focus.set` | `mode: "nav" \| "page"` | Reply includes the resulting `mode` (added); `page` is refused while no page is on screen |
 | `download.list` | | Reply has `downloads`, oldest first (added). A download is `download_id`, `url`, `filename`, `path`, `state` (`active`, `done`, `failed`, `cancelled`), `received`, `total` (0 while unknown), `started`, `error` |
 | `download.open` / `download.reveal` / `download.cancel` / `download.remove` | `download_id` | Open the file, show it in the Finder, stop it, take it off the list (added). `open` fails with a sentence for the user when the file is gone |

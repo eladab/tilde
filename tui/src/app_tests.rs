@@ -2425,3 +2425,15 @@ fn closing_a_tab_goes_back_to_the_one_used_before() {
     assert_eq!(app.current().unwrap().url, "https://b.example");
     assert!(app.message.as_deref().unwrap_or("").contains("no earlier tab"));
 }
+
+#[test]
+fn a_page_is_reloaded_from_origin() {
+    let (mut app, engine) = start();
+    let reloads = |engine: &Engine| engine.borrow().log.iter().filter(|r| r["method"] == "tab.reload").cloned().collect::<Vec<_>>();
+    key(&mut app, 'r');
+    assert!(reloads(&engine)[0].get("from_origin").is_none(), "a plain reload may use the cache");
+    key(&mut app, 'R');
+    assert_eq!(reloads(&engine)[1]["from_origin"], true);
+    command(&mut app, "reload-from-origin");
+    assert_eq!(reloads(&engine)[2]["from_origin"], true);
+}

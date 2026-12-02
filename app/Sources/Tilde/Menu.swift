@@ -95,6 +95,7 @@ enum MainMenu {
 
         let view = submenu("View")
         command(view, "Reload Page", "reload", key: "r")
+        command(view, "Reload Page From Origin", "reload-from-origin", key: "R")
         command(view, "Switch Between Tabs and Page", "toggle-mode", key: ".")
         command(view, "Show or Hide Sidebar", "toggle-sidebar", key: "b")
         command(view, "Downloads", "downloads", key: "l", mods: [.command, .option])

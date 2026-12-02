@@ -268,6 +268,8 @@ ws.onmessage = (e) => { window.wsGot = e.data + (ws instanceof WebSocket ? '' : 
     PIXEL = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
                           "0000000d49444154789c6300010000000500010d0a2db40000000049454e44ae426082")
 
+    kept_hits = 0
+
     def log_message(self, *args):
         pass
 
@@ -285,6 +287,12 @@ ws.onmessage = (e) => { window.wsGot = e.data + (ws instanceof WebSocket ? '' : 
             self.reply(200, "text/html; charset=utf-8", self.PAGE, [("X-Served-By", "e2e")])
         elif self.path == "/ws":
             self.websocket()
+        elif self.path == "/kept":
+            self.reply(200, "text/html", b"<title>kept</title><img src='/kept.png'>")
+        elif self.path == "/kept.png":
+            # Fresh for an hour: a browser has no reason to ask for it twice.
+            DevToolsSite.kept_hits += 1
+            self.reply(200, "image/png", self.PIXEL, [("Cache-Control", "public, max-age=3600")])
         elif self.path == "/pixel.png":
             self.reply(200, "image/png", self.PIXEL)
         elif self.path.startswith("/api/data"):
@@ -405,6 +413,26 @@ def devtools_checks(d):
     s = wait(d, lambda s: s["viewport"] == before, "the page taking its room back")
     check("q closes dev tools and the page takes the room back", frame_matches_cells(s))
     check("closing dev tools gives the page its own fetch back", js(d, native) == "true", str(js(d, native)))
+
+    # Reloading from origin fetches again what the cache would have answered.
+    js(d, "location.href = '/kept'; 1")
+    wait(d, lambda s: active(s)["title"] == "kept" and not active(s)["loading"], "a page with a cached image")
+    time.sleep(0.5)
+    typ(d, "r"); time.sleep(1.5)
+    wait(d, lambda s: not active(s)["loading"], "reloaded")
+    plain = DevToolsSite.kept_hits
+    typ(d, "R"); time.sleep(1.5)
+    wait(d, lambda s: not active(s)["loading"], "reloaded from origin")
+    check("R reloads from origin, past the cache", DevToolsSite.kept_hits == plain + 1, f"{plain} -> {DevToolsSite.kept_hits}")
+    js(d, "window.__mark = 1; 1")
+    key(d, "R", "cmd+shift", 15)
+    for _ in range(30):
+        if DevToolsSite.kept_hits == plain + 2:
+            break
+        time.sleep(0.2)
+    check("Cmd+Shift+R reloads from origin", DevToolsSite.kept_hits == plain + 2 and js(d, "String(window.__mark)") == "undefined",
+          f"{plain} -> {DevToolsSite.kept_hits}")
+    nav(d)
     typ(d, "x")
     wait(d, lambda s: len(s["tabs"]) == count, "the dev tools test tab closed")
     server.shutdown()
