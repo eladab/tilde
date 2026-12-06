@@ -186,6 +186,7 @@ Requests (TUI → app):
 | `overlay.set` / `overlay.clear` | `col`, `row`, `cols`, `rows` | The cells the TUI draws over the page (added, for the command palette). While set the app hides the page behind a dimmed still of it with those cells cut out |
 | `icons.set` | `icons`: each `col`, `row`, `url` | Where the app lays the icons of sites: two cells each, starting at `col` (added). Sent when the sidebar's rows change |
 | `blocking.toggle` | `tab_id` | Switches content blocking off for the site of the tab's page, or back on, and reloads it (added). Reply: `site`, `active` |
+| `search.set` | `engine` | Where searches go from now on: a name (`duckduckgo`, `google`, …) or an address with `%s` in it; kept in `settings.json` (added). Reply: `engine`. The `hello` reply says which is in use: `search_engine` |
 | `shutdown` | | App quits cleanly |
 
 Events (app → TUI):
@@ -204,7 +205,7 @@ Events (app → TUI):
 
 URL bar input resolution: has a scheme → use as is; looks like a host
 (`localhost`, contains a dot and no spaces, or an IP) → prefix `https://`;
-otherwise a DuckDuckGo search URL. `data:` and `javascript:` input is taken as
+otherwise a search URL of the engine in use (DuckDuckGo unless another was chosen). `data:` and `javascript:` input is taken as
 is even when it contains spaces.
 
 Beyond the spec: Cmd-click opens a link in a background tab; links with a

@@ -7,7 +7,7 @@
 
 use crate::app::{contains, App, UrlEdit};
 use crate::protocol::{Mode, Request};
-use crate::resolve::{display_host, resolve, SEARCH_BASE};
+use crate::resolve::{display_host, is_search, resolve};
 use crate::ui::{fill, mix, put, Palette as Colors};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -38,6 +38,14 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("rename-tab", "Rename tab", "n"),
     ("toggle-mute", "Mute or unmute tab", "⌥⌘M"),
     ("toggle-blocking", "Content blocking on or off for this site", ""),
+    // One for each of `resolve::ENGINES`.
+    ("search-with-duckduckgo", "Search with DuckDuckGo", ""),
+    ("search-with-google", "Search with Google", ""),
+    ("search-with-bing", "Search with Bing", ""),
+    ("search-with-brave", "Search with Brave Search", ""),
+    ("search-with-startpage", "Search with Startpage", ""),
+    ("search-with-ecosia", "Search with Ecosia", ""),
+    ("search-with-kagi", "Search with Kagi", ""),
     ("sleep-others", "Put the other tabs to sleep", ""),
     ("history", "History", "⌘Y"),
     ("downloads", "Downloads", "⌥⌘L"),
@@ -242,14 +250,17 @@ impl App {
         for (index, (name, title, keys)) in COMMANDS.iter().enumerate() {
             let Some(points) = score(&words, title, "") else { continue };
             let rank = if commands_only { 2000 } else { 0 };
-            found.push((points + rank - index as i64, Item { action: Action::Command(name), title: title.to_string(), detail: keys.to_string(), kind: "command" }));
+            // The search engine in use says so.
+            let in_use = name.strip_prefix("search-with-").is_some_and(|engine| engine == self.search_engine);
+            let detail = if in_use { "in use" } else { keys };
+            found.push((points + rank - index as i64, Item { action: Action::Command(name), title: title.to_string(), detail: detail.to_string(), kind: "command" }));
         }
         found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         let mut items: Vec<Item> = found.into_iter().take(LIMIT).map(|(_, item)| item).collect();
 
         if !commands_only && !query.is_empty() {
-            if let Some(url) = resolve(query) {
-                let search = url.starts_with(SEARCH_BASE);
+            if resolve(query, &self.search_engine).is_some() {
+                let search = is_search(query);
                 let go = Item {
                     action: Action::Go(query.to_string()),
                     title: if search { format!("Search for “{query}”") } else { format!("Open {query}") },
@@ -319,7 +330,7 @@ impl App {
             }
             Action::Visit { url, title } => self.open_in_new_tab(url, title),
             Action::Go(input) => {
-                let url = resolve(&input).unwrap_or(input);
+                let url = resolve(&input, &self.search_engine).unwrap_or(input);
                 self.open_in_new_tab(url, String::new());
             }
             Action::Command(name) => {

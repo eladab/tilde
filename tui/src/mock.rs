@@ -1,6 +1,6 @@
 //! An in-process stand-in for the app, for `--mock` and for tests.
 
-use crate::resolve::{display_host, resolve};
+use crate::resolve::{display_host, engine_template, resolve, DEFAULT_ENGINE};
 use crate::transport::Transport;
 use serde_json::{json, Value};
 
@@ -70,6 +70,8 @@ pub struct MockEngine {
     muted: Vec<u64>,
     /// Sites content blocking is switched off for.
     unblocked: Vec<String>,
+    /// Where searches go.
+    pub search_engine: String,
     /// The state names every tab was made with.
     pub restored_from: Vec<String>,
 }
@@ -149,6 +151,7 @@ impl MockEngine {
             json!({"name": name, "value": value, "domain": domain, "path": "/", "expires": expires, "secure": true, "http_only": http_only, "same_site": "lax"})
         };
         Self {
+            search_engine: DEFAULT_ENGINE.to_string(),
             next_id: 1,
             mode: "nav",
             visible: true,
@@ -218,7 +221,14 @@ impl MockEngine {
 
         let mut out = Vec::new();
         match method {
-            "hello" => out.push(ok(json!({"app_version": "mock", "mode": self.mode, "instance": 1}))),
+            "hello" => out.push(ok(json!({"app_version": "mock", "mode": self.mode, "instance": 1, "search_engine": self.search_engine}))),
+            "search.set" => match req["engine"].as_str().filter(|e| engine_template(e).is_some()) {
+                Some(engine) => {
+                    self.search_engine = engine.to_string();
+                    out.push(ok(json!({"engine": engine})));
+                }
+                None => out.push(fail("That is not a search engine: a name, or an address with %s in it.")),
+            },
             "viewport.set" => {
                 self.viewport = Some((
                     req["col"].as_u64().unwrap_or(0),
@@ -239,7 +249,7 @@ impl MockEngine {
             "tab.create" => {
                 let url = match req["url"].as_str() {
                     Some(u) if !u.is_empty() => Some(u.to_string()),
-                    _ => req["input"].as_str().and_then(resolve),
+                    _ => req["input"].as_str().and_then(|input| resolve(input, &self.search_engine)),
                 };
                 let tab_id = self.next_id;
                 self.next_id += 1;
@@ -274,7 +284,7 @@ impl MockEngine {
                         self.active = Some(self.tabs[i].id);
                         out.push(ok(json!({})));
                     }
-                    "tab.navigate" => match resolve(req["input"].as_str().unwrap_or("")) {
+                    "tab.navigate" => match resolve(req["input"].as_str().unwrap_or(""), &self.search_engine) {
                         Some(url) => {
                             self.tabs[i].visit(url.clone());
                             out.push(ok(json!({"url": url})));

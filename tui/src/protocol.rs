@@ -77,6 +77,10 @@ pub enum Request {
     /// back on. Reply: `site` and `active`.
     #[serde(rename = "blocking.toggle")]
     BlockingToggle { tab_id: u64 },
+    /// Where searches go from now on: a name, or an address with `%s` in
+    /// it. The app keeps it in `settings.json`. Reply: `engine`.
+    #[serde(rename = "search.set")]
+    SearchSet { engine: String },
     #[serde(rename = "tab.close")]
     TabClose { tab_id: u64 },
     #[serde(rename = "tab.activate")]

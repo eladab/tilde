@@ -1,9 +1,47 @@
 //! URL-bar input resolution. Mirrors `InputResolver` in the app; the app's
 //! version is authoritative, this one drives the mock engine.
 
-pub const SEARCH_BASE: &str = "https://duckduckgo.com/?q=";
+/// The search engines that can be picked by name: the name, what it is
+/// called, and the address of a search with `%s` where the words go. The app
+/// has the same list (`SearchEngine.all`).
+pub const ENGINES: &[(&str, &str, &str)] = &[
+    ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
+    ("google", "Google", "https://www.google.com/search?q=%s"),
+    ("bing", "Bing", "https://www.bing.com/search?q=%s"),
+    ("brave", "Brave Search", "https://search.brave.com/search?q=%s"),
+    ("startpage", "Startpage", "https://www.startpage.com/sp/search?query=%s"),
+    ("ecosia", "Ecosia", "https://www.ecosia.org/search?q=%s"),
+    ("kagi", "Kagi", "https://kagi.com/search?q=%s"),
+];
+pub const DEFAULT_ENGINE: &str = "duckduckgo";
 
-pub fn resolve(raw: &str) -> Option<String> {
+/// The address of a search for an engine as `settings.json` has it: one of
+/// the names, or an address with `%s` in it.
+pub fn engine_template(setting: &str) -> Option<&str> {
+    let setting = setting.trim();
+    if let Some((_, _, template)) = ENGINES.iter().find(|(name, _, _)| name.eq_ignore_ascii_case(setting)) {
+        return Some(template);
+    }
+    let lower = setting.to_lowercase();
+    ((lower.starts_with("https://") || lower.starts_with("http://")) && setting.contains("%s")).then_some(setting)
+}
+
+/// What an engine is called: its title, or the site of an address.
+pub fn engine_title(setting: &str) -> String {
+    match ENGINES.iter().find(|(name, _, _)| name.eq_ignore_ascii_case(setting.trim())) {
+        Some((_, title, _)) => title.to_string(),
+        None => display_host(setting),
+    }
+}
+
+/// What was typed is searched for, not gone to.
+pub fn is_search(raw: &str) -> bool {
+    let input = raw.trim();
+    !input.is_empty() && !has_scheme(input) && !looks_like_host(input)
+}
+
+/// `engine` is the search engine as `settings.json` has it.
+pub fn resolve(raw: &str, engine: &str) -> Option<String> {
     let input = raw.trim();
     if input.is_empty() {
         return None;
@@ -14,7 +52,7 @@ pub fn resolve(raw: &str) -> Option<String> {
     if looks_like_host(input) {
         return Some(format!("https://{input}"));
     }
-    Some(search_url(input))
+    Some(search_url(input, engine_template(engine).unwrap_or(ENGINES[0].2)))
 }
 
 fn has_scheme(s: &str) -> bool {
@@ -70,15 +108,15 @@ fn looks_like_host(s: &str) -> bool {
     host.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.')
 }
 
-fn search_url(query: &str) -> String {
-    let mut out = String::from(SEARCH_BASE);
+fn search_url(query: &str, template: &str) -> String {
+    let mut out = String::new();
     for byte in query.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
-    out
+    template.replacen("%s", &out, 1)
 }
 
 /// Short label for a URL when a tab has no title yet.
@@ -97,7 +135,7 @@ mod tests {
     use super::*;
 
     fn r(s: &str) -> Option<String> {
-        resolve(s)
+        resolve(s, DEFAULT_ENGINE)
     }
 
     #[test]
@@ -141,5 +179,20 @@ mod tests {
         assert_eq!(display_host("https://www.example.com/a/b"), "example.com");
         assert_eq!(display_host("about:blank"), "about:blank");
         assert_eq!(display_host("data:text/html,<b>x</b>"), "data: page");
+    }
+
+    #[test]
+    fn a_search_goes_to_the_engine_that_was_chosen() {
+        assert_eq!(resolve("swift concurrency", "google").as_deref(), Some("https://www.google.com/search?q=swift%20concurrency"));
+        assert_eq!(resolve("a&b", "startpage").as_deref(), Some("https://www.startpage.com/sp/search?query=a%26b"));
+        assert_eq!(resolve("cats", "https://search.example/find?q=%s&lang=en").as_deref(), Some("https://search.example/find?q=cats&lang=en"));
+        // An address is an address whatever the engine.
+        assert_eq!(resolve("example.com", "google").as_deref(), Some("https://example.com"));
+        // Nonsense in the settings is the engine there always was.
+        assert_eq!(resolve("cats", "nonsense").as_deref(), Some("https://duckduckgo.com/?q=cats"));
+        assert_eq!(resolve("cats", "ftp://x/%s").as_deref(), Some("https://duckduckgo.com/?q=cats"));
+        assert_eq!(engine_title("brave"), "Brave Search");
+        assert_eq!(engine_title("https://search.example/find?q=%s"), "search.example");
+        assert!(is_search("what is a.b c") && !is_search("example.com") && !is_search("about:blank") && !is_search(" "));
     }
 }

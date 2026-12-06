@@ -406,6 +406,7 @@ pub(crate) enum Pending {
     HintsStart { tab_id: u64 },
     HintsType { tab_id: u64 },
     Blocking,
+    SearchSet,
     DownloadList,
     /// The requests of a tab the dev tools began to watch.
     NetWatch { tab_id: Option<u64> },
@@ -551,6 +552,9 @@ pub struct App {
     pub(crate) next_request: u64,
     pub(crate) next_key: u64,
     pub(crate) instance: Option<u64>,
+    /// Where searches go, as `settings.json` has it: a name from
+    /// `resolve::ENGINES`, or an address with `%s` in it. The app says which.
+    pub(crate) search_engine: String,
     /// The tab the app is currently showing, as far as we have told it.
     pub(crate) active_sent: Option<u64>,
     /// The entry (by key) whose page is not opened before the given moment.
@@ -630,6 +634,7 @@ impl App {
             next_request: 1,
             next_key: 1,
             instance: None,
+            search_engine: crate::resolve::DEFAULT_ENGINE.to_string(),
             active_sent: None,
             load_due: None,
             visible_sent: None,
@@ -835,6 +840,9 @@ impl App {
                     self.mode = mode;
                 }
                 self.instance = response.body["instance"].as_u64();
+                if let Some(engine) = response.body["search_engine"].as_str() {
+                    self.search_engine = engine.to_string();
+                }
                 self.send(Request::TabList, Pending::TabList);
                 self.send(Request::DownloadList, Pending::DownloadList);
             }
@@ -850,6 +858,14 @@ impl App {
             Pending::HintsStart { tab_id } => self.hints_started(tab_id, response),
             Pending::HintsType { tab_id } => self.hints_typed(tab_id, response),
             Pending::Blocking => self.blocking_toggled(response),
+            Pending::SearchSet => {
+                if let Some(engine) = response.body["engine"].as_str().filter(|_| response.ok) {
+                    self.search_engine = engine.to_string();
+                    self.message = Some(format!("Searches go to {} from now on.", crate::resolve::engine_title(engine)));
+                } else {
+                    self.message = response.error;
+                }
+            }
             Pending::CreateQuiet { key } => {
                 let tab_id = response.body["tab_id"].as_u64().filter(|_| response.ok);
                 if self.orphans.remove(&key) {
@@ -1139,6 +1155,10 @@ impl App {
             "reopen-tab" => self.reopen_tab(),
             "toggle-mute" => self.toggle_mute(),
             "toggle-blocking" => self.toggle_blocking(),
+            name if name.starts_with("search-with-") => {
+                let engine = name["search-with-".len()..].to_string();
+                self.send(Request::SearchSet { engine }, Pending::SearchSet);
+            }
             "sleep-others" => self.sleep_other_tabs(),
             "welcome" => self.open_welcome(),
             "find-next" => self.find_step(false),
@@ -1418,7 +1438,7 @@ impl App {
                 self.message = Some("This tab is still opening. Try again in a moment.".into());
             }
             None => {
-                self.tabs[index].url = crate::resolve::resolve(&input).unwrap_or(input.clone());
+                self.tabs[index].url = crate::resolve::resolve(&input, &self.search_engine).unwrap_or(input.clone());
                 self.tabs[index].title.clear();
                 self.tabs[index].loading = true;
                 self.focus_on_create = Some(entry.key);

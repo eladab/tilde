@@ -634,6 +634,31 @@ def main():
     s = wait(d, lambda s: len(s["tabs"]) == 2 and active(s)["url"].startswith("https://example.com") and not active(s)["loading"], "example.com")
     s = wait(d, lambda s: s["mode"] == "page", "PAGE after submitting a URL")
     check("typing a host opens it and moves to PAGE", s["first_responder"] == "WKWebView")
+
+    # Another search engine: chosen in the palette, kept in settings.json.
+    def engine_kept(name):
+        for _ in range(50):
+            try:
+                if json.load(open(os.path.join(WORK, "settings.json"))).get("search_engine") == name:
+                    return True
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.1)
+        return False
+    def search_with(words):
+        key(d, "P", "cmd+shift", 35)
+        wait(d, lambda s: s["overlay"], "palette")
+        typ(d, ">search with " + words); typ(d, "\r")
+        wait(d, lambda s: not s["overlay"], "palette closed")
+    search_with("bing")
+    check("the search engine chosen in the palette is kept in settings.json", engine_kept("bing"))
+    key(d, "l", "cmd", 37)
+    wait(d, lambda s: s["mode"] == "nav", "NAV after Cmd+L")
+    typ(d, "tilde browser"); typ(d, "\r")
+    wait(d, lambda s: "bing.com/search?q=tilde%20browser" in active(s)["url"], "a search with the chosen engine")
+    check("free text is searched for with the chosen engine", True)
+    search_with("duckduckgo")
+    check("the search engine is changed back", engine_kept("duckduckgo"))
     key(d, "l", "cmd", 37)
     wait(d, lambda s: s["mode"] == "nav", "NAV after Cmd+L")
     typ(d, "swift concurrency"); typ(d, "\r")

@@ -4,6 +4,21 @@ import XCTest
 final class InputResolverTests: XCTestCase {
     func r(_ s: String) -> String? { InputResolver.resolve(s)?.absoluteString }
 
+    func testSearchGoesToTheChosenEngine() {
+        func r(_ s: String, _ engine: String) -> String? {
+            SearchEngine.named(engine).flatMap { InputResolver.resolve(s, search: $0)?.absoluteString }
+        }
+        XCTAssertEqual(r("swift concurrency", "google"), "https://www.google.com/search?q=swift%20concurrency")
+        XCTAssertEqual(r("a&b", "Startpage"), "https://www.startpage.com/sp/search?query=a%26b")
+        XCTAssertEqual(r("cats", "https://search.example/find?q=%s&lang=en"), "https://search.example/find?q=cats&lang=en")
+        XCTAssertEqual(r("example.com", "google"), "https://example.com")
+        XCTAssertNil(SearchEngine.named("nonsense"))
+        XCTAssertNil(SearchEngine.named("ftp://x/%s"))
+        XCTAssertNil(SearchEngine.named("https://no-placeholder.example/"))
+        XCTAssertEqual(SearchEngine.named("kagi")?.setting, "kagi")
+        XCTAssertEqual(SearchEngine.named("https://s.example/?q=%s")?.setting, "https://s.example/?q=%s")
+    }
+
     func testSchemeIsKept() {
         XCTAssertEqual(r("https://example.com/a?b=1"), "https://example.com/a?b=1")
         XCTAssertEqual(r("http://localhost:3000"), "http://localhost:3000")

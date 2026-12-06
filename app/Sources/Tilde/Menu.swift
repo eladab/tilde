@@ -1,4 +1,5 @@
 import AppKit
+import TildeCore
 
 /// A browser shortcut: a menu item that is forwarded to the TUI as a `command` event.
 struct MenuCommand {
@@ -41,6 +42,14 @@ enum MainMenu {
         let update = NSMenuItem(title: "Check for Updates…", action: #selector(AppController.checkForUpdates(_:)), keyEquivalent: "")
         update.target = target
         app.addItem(update)
+        app.addItem(.separator())
+        let searchItem = NSMenuItem(title: "Search Engine", action: nil, keyEquivalent: "")
+        let search = NSMenu(title: "Search Engine")
+        searchItem.submenu = search
+        app.addItem(searchItem)
+        for engine in SearchEngine.all {
+            command(search, engine.title, "search-with-" + engine.name, key: "")
+        }
         app.addItem(.separator())
         standard(app, "Hide Tilde", #selector(NSApplication.hide(_:)), key: "h")
         app.addItem(.separator())

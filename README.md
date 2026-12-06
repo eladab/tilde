@@ -320,6 +320,7 @@ every key in it:
 {
   "discard_after_minutes": 30,
   "content_blocking": true,
+  "search_engine": "duckduckgo",
   "blocklist_url": "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext"
 }
 ```
@@ -327,6 +328,13 @@ every key in it:
 `blocklist_url` must be `https` and may be a list of domains, one per line,
 or a hosts file; an empty string fetches nothing. Changes take effect at the
 next launch.
+
+`search_engine` is where what you type is searched for when it is not an
+address: `duckduckgo`, `google`, `bing`, `brave`, `startpage`, `ecosia` or
+`kagi`, or the address of a search with `%s` where the words go
+(`"https://search.example/?q=%s"`). It is the one setting that is also made
+from the app, which writes it to the file and uses it at once: **Tilde →
+Search Engine**, or "Search with…" in the command palette.
 
 ### Default browser
 

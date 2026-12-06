@@ -2437,3 +2437,36 @@ fn a_page_is_reloaded_from_origin() {
     command(&mut app, "reload-from-origin");
     assert_eq!(reloads(&engine)[2]["from_origin"], true);
 }
+
+#[test]
+fn the_search_engine_is_chosen() {
+    let (mut app, mock) = start();
+    assert_eq!(app.search_engine, "duckduckgo");
+    // Every engine has its command, and every such command its engine.
+    let commands: Vec<&str> = crate::palette::COMMANDS.iter().filter_map(|(name, _, _)| name.strip_prefix("search-with-")).collect();
+    let engines: Vec<&str> = crate::resolve::ENGINES.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(commands, engines);
+
+    command(&mut app, "search-with-google");
+    assert_eq!(app.search_engine, "google");
+    assert_eq!(app.message.as_deref(), Some("Searches go to Google from now on."));
+    assert_eq!(mock.borrow().search_engine, "google");
+    // The palette says which is in use.
+    app.open_palette(">");
+    type_text(&mut app, "search with");
+    let items = &app.palette.as_ref().unwrap().items;
+    let in_use: Vec<&str> = items.iter().filter(|i| i.detail == "in use").map(|i| i.title.as_str()).collect();
+    assert_eq!(in_use, ["Search with Google"]);
+    app.close_palette();
+
+    // What is typed in the address bar is searched for there.
+    open(&mut app, "swift concurrency");
+    assert_eq!(app.current().unwrap().url, "https://www.google.com/search?q=swift%20concurrency");
+    // And in a tab that is already open: the app's answer is what counts.
+    command(&mut app, "search-with-kagi");
+    command(&mut app, "edit-url");
+    command(&mut app, "select-all");
+    type_text(&mut app, "tilde");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.current().unwrap().url, "https://kagi.com/search?q=tilde");
+}

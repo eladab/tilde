@@ -899,7 +899,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ta
                 "app_version": Self.version,
                 "mode": currentMode().rawValue,
                 "instance": Int(getpid()),
+                "search_engine": settings.searchEngine.setting,
             ])
+
+        case "search.set":
+            guard let engine = SearchEngine.named(req.string("engine") ?? "") else {
+                return Wire.failure(id: id, "That is not a search engine: a name, or an address with %s in it.")
+            }
+            settings.searchEngine = engine
+            guard Settings.write("search_engine", engine.setting, in: dataDir) else {
+                return Wire.failure(id: id, "Searching with \(engine.title), until Tilde is quit: settings.json could not be written.")
+            }
+            return Wire.reply(id: id, ["engine": engine.setting, "title": engine.title])
 
         case "viewport.set":
             guard let col = req.int("col"), let row = req.int("row"),
@@ -933,7 +944,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ta
             if let raw = req.string("url"), !raw.isEmpty {
                 url = URL(string: raw)
             } else if let input = req.string("input") {
-                url = InputResolver.resolve(input)
+                url = InputResolver.resolve(input, search: settings.searchEngine)
             }
             let tab = store.create(url: url, profile: req.string("profile"), state: req.string("state"))
             if req.bool("activate") == true { activate(tab.id) }
@@ -1057,7 +1068,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ta
 
         case "tab.navigate":
             return withTab { tab in
-                guard let url = InputResolver.resolve(req.string("input") ?? "") else {
+                guard let url = InputResolver.resolve(req.string("input") ?? "", search: settings.searchEngine) else {
                     return Wire.failure(id: id, "empty input")
                 }
                 tab.webView.load(URLRequest(url: url))
@@ -1346,6 +1357,9 @@ extension AppController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(checkForUpdates(_:)) {
             return updates?.canCheck ?? false
+        }
+        if let command = menuItem.representedObject as? MenuCommand, command.name.hasPrefix("search-with-") {
+            menuItem.state = command.name == "search-with-" + settings.searchEngine.name ? .on : .off
         }
         return true
     }
