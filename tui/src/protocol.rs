@@ -295,7 +295,8 @@ pub struct NetRecord {
     /// Size of the body once decoded, when known.
     pub body_size: Option<u64>,
     /// How much is known: `full` (seen by the page's own script call),
-    /// `document` (seen by the app) or `timing` (only what WebKit measures).
+    /// `document` (seen by the app), `timing` (only what WebKit measures)
+    /// or `again` (timing, and what the app got by asking for it again).
     pub detail: String,
     pub request_headers: Vec<(String, String)>,
     pub request_body: Option<String>,
@@ -448,6 +449,14 @@ pub enum Event {
         late: bool,
         #[serde(default)]
         requests: Vec<NetRequest>,
+    },
+    /// The pointer is over a link of a tab's page, which leads to `url`; an
+    /// empty `url` when it has left the link.
+    #[serde(rename = "link.hover")]
+    LinkHover {
+        tab_id: u64,
+        #[serde(default)]
+        url: String,
     },
     #[serde(other)]
     Unknown,

@@ -34,6 +34,7 @@ impl App {
         self.cancel_edit();
         self.form = None;
         self.confirm_delete = false;
+        self.purge = None;
         self.help = false;
         self.welcome = None;
         // Coming from another view, the key reference or the welcome, keep where that came from.
@@ -315,9 +316,15 @@ impl App {
     pub(crate) fn open_in_new_tab(&mut self, url: String, title: String) {
         self.cancel_edit();
         let key = self.new_key();
-        let at = if self.tabs.is_empty() { 0 } else { (self.selected + 1).max(self.pinned_count()) };
-        self.tabs.insert(at, TabEntry { key, url, title, ..Default::default() });
-        self.selected = at;
+        let entry = TabEntry { key, url, title, ..Default::default() };
+        if self.current().is_some_and(TabEntry::is_blank) {
+            // An empty tab is the place for it.
+            self.tabs[self.selected] = entry;
+        } else {
+            let at = if self.tabs.is_empty() { 0 } else { (self.selected + 1).max(self.pinned_count()) };
+            self.tabs.insert(at, entry);
+            self.selected = at;
+        }
         self.focus_on_create = Some(key);
         self.session_dirty = true;
         self.ensure_active();

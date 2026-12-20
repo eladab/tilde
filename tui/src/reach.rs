@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_DISCARD_MINUTES: u64 = 30;
 /// How often idle tabs are looked for.
 const DISCARD_CHECK: Duration = Duration::from_secs(10);
-/// How many closed tabs can be reopened.
-const CLOSED_LIMIT: usize = 25;
+/// How many closed tabs can be reopened: enough for what a purge closes.
+const CLOSED_LIMIT: usize = 200;
 
 /// Labels are on the page, waiting for one to be typed.
 #[derive(Debug, Clone, PartialEq)]
@@ -255,11 +255,19 @@ impl App {
     /// page comes back as it was when the tab is next shown.
     pub(crate) fn rest_idle_tabs(&mut self, now: Instant) {
         let shown = self.current().map(|t| t.key);
+        let today = self.now();
         for entry in self.tabs.iter_mut().chain(self.spaces.iter_mut().flat_map(|s| s.tabs.iter_mut())) {
             if Some(entry.key) == shown {
                 entry.left_at = None;
+                // Looked at until this moment; the session keeps it when it is next saved.
+                entry.seen = today;
             } else if entry.left_at.is_none() {
                 entry.left_at = Some(now);
+            }
+            // A tab opened behind the others is as old as its opening.
+            if entry.seen == 0 && !entry.url.is_empty() {
+                entry.seen = today;
+                self.session_dirty = true;
             }
         }
         let Some(after) = self.discard_after else { return };

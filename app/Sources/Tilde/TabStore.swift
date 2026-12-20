@@ -100,6 +100,8 @@ final class TabStore: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Told of every navigation while the dev tools are recording requests.
     var monitor: NetworkMonitor?
     var blocker: ContentBlocker?
+    /// Reports the link under the pointer.
+    var hover: LinkHover?
     var states: TabStateStore?
     var zoom: ZoomStore?
     var favicons: Favicons?
@@ -131,6 +133,7 @@ final class TabStore: NSObject, WKNavigationDelegate, WKUIDelegate {
         configurations[name] = configuration
         monitor?.install(on: configuration.userContentController)
         blocker?.install(on: configuration.userContentController)
+        hover?.install(on: configuration.userContentController)
         return configuration
     }
 

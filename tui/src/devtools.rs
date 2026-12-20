@@ -1357,6 +1357,7 @@ impl App {
                 match record.detail.as_str() {
                     "full" => doc.note("Request headers are the ones the page's script set. Those WebKit adds itself (cookies, user agent) cannot be seen, and a response from another origin shows only the headers its server exposes."),
                     "document" => doc.note("The request headers WebKit adds itself (cookies, user agent) cannot be seen."),
+                    "again" => doc.note("WebKit reports only the timing and size of what a page loads without script. The status and the response headers here are from Tilde asking for it again to show its content."),
                     _ if scripted(request) => doc.note(UNRECORDED),
                     _ => doc.note("WebKit reports only the timing and size of requests a page does not make from script, so there are no headers to show."),
                 }
@@ -1414,6 +1415,11 @@ impl App {
                         doc.blank();
                         doc.note("The rest of this body was not kept: it is longer than Tilde records.");
                     }
+                    // Where the body is from, when it is not the page's own copy.
+                    if let Some(note) = &record.response_note {
+                        doc.blank();
+                        doc.note(note);
+                    }
                 } else if let Some(note) = &record.response_note {
                     doc.note(note);
                 } else if request.state == "pending" {
@@ -1423,7 +1429,7 @@ impl App {
                 } else if scripted(request) {
                     doc.note(UNRECORDED);
                 } else {
-                    doc.note("The body cannot be seen. WebKit shows Tilde the content of what a page fetches from script (fetch, XMLHttpRequest), not of documents, images, styles or scripts it loads itself.");
+                    doc.note("The body cannot be seen. WebKit shows Tilde the content of what a page fetches from script (fetch, XMLHttpRequest), not of what it loads itself. Tilde asks again for documents, scripts and styles to show their source; images, fonts and media it leaves.");
                 }
             }
         }

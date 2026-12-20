@@ -557,6 +557,9 @@ fn draw_viewport(buf: &mut Buffer, app: &App) {
         draw_centered(buf, view, &lines);
         return;
     }
+    if app.purge.is_some() {
+        return crate::purge::draw(buf, view, app, &p);
+    }
     if app.help {
         draw_help(buf, view, &p);
         return;
@@ -602,12 +605,12 @@ fn draw_centered(buf: &mut Buffer, view: Rect, lines: &[(String, Style)]) {
 /// The sidebar and the colours around it preview the choices as they are made.
 fn draw_space_form(buf: &mut Buffer, view: Rect, form: &SpaceForm, p: &Palette) {
     let width = 62.min(view.width.saturating_sub(4));
-    if width < 40 || view.height < 18 {
+    if width < 40 || view.height < 22 {
         put(buf, view.x + 1, view.y, view.width.saturating_sub(1), "Make the window larger to edit the space", Style::default().fg(p.dim).bg(p.bg));
         return;
     }
     let x = view.x + (view.width - width) / 2;
-    let mut y = view.y + (view.height - 18) / 2;
+    let mut y = view.y + (view.height - 22) / 2;
     let accent = p.accent;
     let label = Style::default().fg(p.dim).bg(p.bg);
     let label_on = Style::default().fg(accent).bg(p.bg).add_modifier(Modifier::BOLD);
@@ -710,6 +713,11 @@ fn draw_space_form(buf: &mut Buffer, view: Rect, form: &SpaceForm, p: &Palette) 
     text_field(buf, y, "Profile", &form.profile, &hint, form.field == FormField::Profile);
     put(buf, fx, y + 1, field_w, "Spaces with the same profile share logins.", label);
     put(buf, fx, y + 2, field_w, "\"default\" is the profile of the first space.", label);
+    y += 4;
+
+    text_field(buf, y, "Sites", &form.sites, "github.com/acme, corp.example", form.field == FormField::Sites);
+    put(buf, fx, y + 1, field_w, "Addresses of these sites open in this space.", label);
+    put(buf, fx, y + 2, field_w, "A host, or a host and the start of a path.", label);
     y += 4;
 
     if let Some(error) = &form.error {
@@ -1124,8 +1132,12 @@ fn draw_status(buf: &mut Buffer, app: &App) -> Option<Position> {
     let end = bar.x + bar.width;
     let plain = Style::default().bg(p.panel);
     segment(buf, &mut x, bar, label, Style::default().bg(color).fg(Color::Black).add_modifier(Modifier::BOLD));
+    // While the pointer is over a link, where it leads is what the line
+    // says, from its left edge to the keys.
+    let hovered = app.hovered_link().filter(|_| !app.hints_have_keys());
     let count = app.tabs.len();
-    if app.sidebar_visible {
+    if hovered.is_some() {
+    } else if app.sidebar_visible {
         segment(buf, &mut x, bar, &format!(" {count} {} ", if count == 1 { "tab" } else { "tabs" }), plain.fg(p.dim));
     } else if let Some(tab) = app.current() {
         // Without the sidebar this is the only place that says which tab is showing.
@@ -1135,7 +1147,8 @@ fn draw_status(buf: &mut Buffer, app: &App) -> Option<Position> {
         segment(buf, &mut x, bar, &format!(" {} ", fit(&space.name, 16)), plain.fg(p.accent).add_modifier(Modifier::BOLD));
         segment(buf, &mut x, bar, &format!("{}/{count} {pin}{label} ", app.selected + 1), plain.fg(p.text));
     }
-    if app.view != Some(View::Downloads) {
+    if hovered.is_some() {
+    } else if app.view != Some(View::Downloads) {
         if app.downloads.iter().any(|d| d.is_active()) {
             draw_download_chip(buf, app, &p, &mut x, bar);
         } else if let Some((notice, failed)) = app.download_notice() {
@@ -1145,7 +1158,8 @@ fn draw_status(buf: &mut Buffer, app: &App) -> Option<Position> {
             segment(buf, &mut x, bar, &format!(" {} ", fit(&notice, 40)), Style::default().bg(p.field).fg(color).add_modifier(Modifier::BOLD));
         }
     }
-    if let Some(hints) = app.hints.as_ref().filter(|_| app.hints_have_keys()) {
+    if hovered.is_some() {
+    } else if let Some(hints) = app.hints.as_ref().filter(|_| app.hints_have_keys()) {
         let what = match hints.count {
             None => "Labelling…".to_string(),
             Some(count) if hints.typed.is_empty() => format!("{count} label{} · type one{}", if count == 1 { "" } else { "s" }, if hints.new_tab { " to open in a new tab" } else { "" }),
@@ -1169,7 +1183,7 @@ fn draw_status(buf: &mut Buffer, app: &App) -> Option<Position> {
         "any key closes"
     } else if app.welcome.is_some() {
         "← → pages   esc close"
-    } else if app.form.is_some() || app.confirm_delete {
+    } else if app.form.is_some() || app.confirm_delete || app.purge.is_some() {
         ""
     } else if let Some(edit) = &app.edit {
         match edit.kind {
@@ -1191,6 +1205,13 @@ fn draw_status(buf: &mut Buffer, app: &App) -> Option<Position> {
         }
     };
     let hint_w = hint.width() as u16 + 1;
+    if let Some(url) = hovered {
+        // The keys keep their place when that leaves the address room worth having.
+        let left = end.saturating_sub(x + 2) as usize;
+        let beside_keys = left.saturating_sub(hint_w as usize + 2);
+        let room = if beside_keys >= 30 { beside_keys } else { left };
+        segment(buf, &mut x, bar, &format!(" {} ", fit(url, room)), plain.fg(p.text));
+    }
     if x + hint_w + 1 < end {
         draw_hints(buf, end - hint_w, bar.y, hint, &p);
     }

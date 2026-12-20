@@ -6,6 +6,7 @@
 use crate::app::{App, TabEntry};
 use crate::art::{ART, BACKGROUNDS};
 use crate::protocol::{Mode, Request, TabState};
+use crate::routes::{normalize, parse_list, SITES_LIMIT};
 use crate::session::{self, Session, SessionSpace, SessionTab};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -34,6 +35,8 @@ pub struct Space {
     pub art: usize,
     /// Tabs of spaces with the same profile share cookies and logins.
     pub profile: String,
+    /// The sites whose addresses open in this space (see `routes`).
+    pub routes: Vec<String>,
     /// Empty while this space is the current one (see the module comment).
     pub tabs: Vec<TabEntry>,
     pub selected: usize,
@@ -41,7 +44,7 @@ pub struct Space {
 
 impl Space {
     pub fn home() -> Self {
-        Self { name: "Home".into(), color: 0, background: 0, art: 0, profile: DEFAULT_PROFILE.into(), tabs: Vec::new(), selected: 0 }
+        Self { name: "Home".into(), color: 0, background: 0, art: 0, profile: DEFAULT_PROFILE.into(), routes: Vec::new(), tabs: Vec::new(), selected: 0 }
     }
 }
 
@@ -66,10 +69,11 @@ pub enum FormField {
     Background,
     Art,
     Profile,
+    Sites,
 }
 
 impl FormField {
-    const ORDER: [FormField; 5] = [FormField::Name, FormField::Color, FormField::Background, FormField::Art, FormField::Profile];
+    const ORDER: [FormField; 6] = [FormField::Name, FormField::Color, FormField::Background, FormField::Art, FormField::Profile, FormField::Sites];
 
     fn step(self, delta: isize) -> FormField {
         let at = Self::ORDER.iter().position(|f| *f == self).unwrap_or(0) as isize;
@@ -89,6 +93,8 @@ pub struct SpaceForm {
     pub art: usize,
     /// Empty means "a profile of its own, named after the space".
     pub profile: String,
+    /// The sites that open in this space, as typed: separated by commas.
+    pub sites: String,
     pub error: Option<String>,
 }
 
@@ -124,6 +130,7 @@ fn session_tabs(tabs: &[TabEntry], selected: usize) -> (Vec<SessionTab>, usize) 
             pin_title: entry.pin_title.clone(),
             name: entry.name.clone(),
             state: entry.state.clone(),
+            seen: entry.seen,
         });
     }
     (out, active)
@@ -161,7 +168,7 @@ impl App {
 
     /// Something other than the page is drawn in the page area.
     pub fn overlay_open(&self) -> bool {
-        self.help || self.form.is_some() || self.confirm_delete || self.view.is_some() || self.welcome.is_some()
+        self.help || self.form.is_some() || self.confirm_delete || self.purge.is_some() || self.view.is_some() || self.welcome.is_some()
     }
 
     pub(crate) fn close_overlays(&mut self) {
@@ -171,6 +178,7 @@ impl App {
         }
         self.form = None;
         self.confirm_delete = false;
+        self.purge = None;
         if self.welcome.is_some() {
             self.welcome_return = None;
             self.welcome = None;
@@ -225,6 +233,7 @@ impl App {
         self.cancel_edit();
         self.help = false;
         self.confirm_delete = false;
+        self.purge = None;
         self.message = None;
         self.form = Some(if editing {
             let space = self.current_space();
@@ -236,12 +245,13 @@ impl App {
                 background: space.background,
                 art: space.art,
                 profile: space.profile.clone(),
+                sites: space.routes.join(", "),
                 error: None,
             }
         } else {
             // Suggest a colour no space uses yet.
             let color = (0..COLORS.len()).find(|c| self.spaces.iter().all(|l| l.color != *c)).unwrap_or(self.spaces.len() % COLORS.len());
-            SpaceForm { editing, field: FormField::Name, name: String::new(), color, background: 0, art: 0, profile: String::new(), error: None }
+            SpaceForm { editing, field: FormField::Name, name: String::new(), color, background: 0, art: 0, profile: String::new(), sites: String::new(), error: None }
         });
         self.ensure_active();
     }
@@ -276,6 +286,7 @@ impl App {
             KeyCode::Char('u') if ctrl => match form.field {
                 FormField::Name => form.name.clear(),
                 FormField::Profile => form.profile.clear(),
+                FormField::Sites => form.sites.clear(),
                 _ => {}
             },
             KeyCode::Backspace => match form.field {
@@ -285,12 +296,16 @@ impl App {
                 FormField::Profile => {
                     form.profile.pop();
                 }
+                FormField::Sites => {
+                    form.sites.pop();
+                }
                 _ => {}
             },
             // Option+← and Option+→ arrive as Alt+b and Alt+f: not text.
             KeyCode::Char(c) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) && !c.is_control() => match form.field {
                 FormField::Name if form.name.chars().count() < 40 => form.name.push(c),
                 FormField::Profile if form.profile.chars().count() < 40 => form.profile.push(c),
+                FormField::Sites if form.sites.chars().count() < SITES_LIMIT => form.sites.push(c),
                 _ => {}
             },
             _ => {}
@@ -299,6 +314,12 @@ impl App {
 
     pub(crate) fn handle_paste_into_form(&mut self, text: &str) {
         let Some(form) = self.form.as_mut() else { return };
+        // A list copied from elsewhere may have a site to a line.
+        if form.field == FormField::Sites {
+            let room = SITES_LIMIT.saturating_sub(form.sites.chars().count());
+            form.sites.extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(room));
+            return;
+        }
         let clean: String = text.chars().filter(|c| !c.is_control()).take(40).collect();
         match form.field {
             FormField::Name => form.name.push_str(&clean),
@@ -332,6 +353,7 @@ impl App {
             space.background = form.background;
             space.art = form.art;
             space.profile = profile;
+            space.routes = parse_list(&form.sites);
             if changed_profile {
                 // Pages cannot change profile in place: close them, and let
                 // them open again, lazily, in the new one.
@@ -343,7 +365,7 @@ impl App {
             let at = self.space + 1;
             self.spaces.insert(
                 at,
-                Space { name, color: form.color, background: form.background, art: form.art, profile, tabs: Vec::new(), selected: 0 },
+                Space { name, color: form.color, background: form.background, art: form.art, profile, routes: parse_list(&form.sites), tabs: Vec::new(), selected: 0 },
             );
             self.switch_space(at);
         }
@@ -380,6 +402,7 @@ impl App {
         }
         self.help = false;
         self.form = None;
+        self.purge = None;
         self.message = None;
         self.confirm_delete = true;
         self.ensure_active();
@@ -443,6 +466,7 @@ impl App {
                     background: space.background,
                     art: space.art,
                     profile: space.profile.clone(),
+                    routes: space.routes.clone(),
                     active,
                     tabs,
                 }
@@ -476,6 +500,12 @@ impl App {
         }
         let current = saved.current;
 
+        // When each page was last visited, for tabs that do not say when
+        // they were last looked at.
+        let mut visited: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        for visit in self.history.newest_first() {
+            visited.entry(visit.url.clone()).or_insert(visit.time);
+        }
         let mut spaces = Vec::new();
         for saved_space in saved.into_spaces() {
             let mut tabs = Vec::new();
@@ -493,6 +523,9 @@ impl App {
                     pin_title: tab.pin_title.clone().filter(|t| tab.pinned && !t.is_empty()),
                     name: tab.name.clone().filter(|n| !n.is_empty()),
                     state: tab.state.clone().filter(|s| !s.is_empty()),
+                    // A session from before this was kept says nothing: the
+                    // last visit the history has of the page stands in.
+                    seen: if tab.seen > 0 { tab.seen } else { visited.get(tab.url.as_str()).copied().unwrap_or(0) },
                     ..Default::default()
                 };
                 // Tabs the app still has loaded are adopted, not opened again.
@@ -519,6 +552,7 @@ impl App {
                 background: if saved_space.background < BACKGROUNDS.len() { saved_space.background } else { 0 },
                 art: if saved_space.art <= ART.len() { saved_space.art } else { 0 },
                 profile: if profile.is_empty() { DEFAULT_PROFILE.into() } else { profile },
+                routes: saved_space.routes.iter().filter_map(|site| normalize(site)).collect(),
                 tabs,
                 selected,
             });

@@ -23,7 +23,7 @@ Those counts include features added after phase 1, described in the README:
 sidebar toggle, pinned tabs, renaming, key reference, and spaces. They added
 `command` names (`toggle-sidebar`, `toggle-pin`, `pin-home`, `rename-tab`,
 `help`, `next-space`, `prev-space`, `select-space`, `new-space`, `edit-space`,
-`delete-space`) and one protocol field: `tab.create` takes an optional
+`delete-space`, and later `purge-tabs` and `route-site`) and one protocol field: `tab.create` takes an optional
 `profile` name. The app maps a profile name to a persistent
 `WKWebsiteDataStore` by hashing it into the store's UUID; an absent name or
 `default` is the default store. Spaces themselves exist only in the TUI.
@@ -170,7 +170,7 @@ Requests (TUI → app):
 | `clipboard.set` | `text` | Puts text on the system clipboard (added). Sent in answer to the `copy` command, which the app emits for Cmd+C while the terminal has focus |
 | `net.watch` | `tab_id?` | Starts recording the requests of every tab and reporting those of this one (added, for the dev tools). Reply: `requests`, what the tab has made so far, and `late`, true when the tab's page was loaded before recording began and so is only recorded in part. Without `tab_id` recording goes on and nothing is reported |
 | `net.stop` | | Stops recording and forgets everything recorded (added) |
-| `net.get` | `tab_id`, `request_id` | Reply: `request`, everything known about one request: the fields of the list plus `status_text`, `protocol`, `body_size`, `detail` (`full`, `document` or `timing`: how much could be seen), `request_headers`, `request_body`, `request_note`, `response_headers`, `response_body`, `response_note`, `response_truncated`, `frames` (added) |
+| `net.get` | `tab_id`, `request_id` | Reply: `request`, everything known about one request: the fields of the list plus `status_text`, `protocol`, `body_size`, `detail` (`full`, `document`, `timing` or `again`: how much could be seen; `again` is a script or stylesheet whose source, status and headers the app got by fetching it a second time, which it does for documents, scripts and styles the first time their details are asked for, reporting the request as changed when the source has come), `request_headers`, `request_body`, `request_note`, `response_headers`, `response_body`, `response_note`, `response_truncated`, `frames` (added) |
 | `net.clear` | `tab_id` | Forgets the tab's requests (added) |
 | `net.preserve` | `enabled: bool` | Whether requests are kept when a tab goes to another page (added) |
 | `storage.get` | `tab_id` | Answered once WebKit has been asked (added). Reply: `sites` (each `name` and `kinds`), `cookies` (every cookie of the tab's profile: `name`, `value`, `domain`, `path`, `expires?`, `secure`, `http_only`, `same_site`), and for the page the tab is on its `origin`, `site`, `local`, `session` (each `key`, `value`, `size`), `databases` and `caches` |
@@ -201,6 +201,7 @@ Events (app → TUI):
 | `download.updated` | the download's fields: one download started, progressed or ended (added) |
 | `downloads.changed` | `downloads`: the whole list, sent when downloads are taken off it (added) |
 | `command` | `name`, `arg?` (a menu shortcut) |
+| `link.hover` | `tab_id`, `url`: the pointer is over a link of the tab's page that leads to `url`; an empty `url` when it has left it (added) |
 | `net.updated` | `tab_id`, `requests`, `reset?`, `late`: requests of the watched tab that are new or changed, each `id`, `method`, `url`, `status`, `kind`, `state` (`pending`, `done`, `failed`), `size?`, `cached?`, `duration?`, `started`, `mime`, `error?`. With `reset` they replace the list: the tab went to another page (added) |
 
 URL bar input resolution: has a scheme → use as is; looks like a host

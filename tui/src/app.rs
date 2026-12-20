@@ -69,6 +69,10 @@ pub struct TabEntry {
     /// When the tab was last settled on, by the count of `App::use_clock`:
     /// the larger, the more recently. Zero for a tab never shown.
     pub used: u64,
+    /// When the tab was last looked at, in seconds since 1970, and before
+    /// it ever was, when it was opened. Unlike `used` it is kept in the
+    /// session: it is what says a tab is old. Zero until first noted.
+    pub seen: u64,
 }
 
 impl TabEntry {
@@ -501,6 +505,11 @@ pub struct App {
     /// What was last searched for, offered when the bar opens again.
     pub last_find: String,
     pub message: Option<String>,
+    /// The link the pointer is over, and the tab whose page it is in.
+    pub(crate) hover: Option<(u64, String)>,
+    /// Said once the page has the keys, which is when `message` is cleared:
+    /// why a new tab opened in another space.
+    pub(crate) page_notice: Option<String>,
     pub should_quit: bool,
     /// Tabs are known and the UI reflects the engine.
     pub ready: bool,
@@ -521,6 +530,12 @@ pub struct App {
     pub form: Option<SpaceForm>,
     /// Waiting for y/n on deleting the current space.
     pub confirm_delete: bool,
+    /// The tabs a purge would close, shown in place of the page while it
+    /// waits for y/n.
+    pub purge: Option<Vec<crate::purge::Candidate>>,
+    /// After how long a tab nobody looks at is old enough to purge, in
+    /// seconds; `None` leaves tabs their age.
+    pub purge_after: Option<u64>,
     /// The Downloads or History view, shown in place of the page.
     pub view: Option<View>,
     /// The selected line of the view, counting items only.
@@ -601,6 +616,8 @@ impl App {
             find: None,
             last_find: String::new(),
             message: None,
+            page_notice: None,
+            hover: None,
             should_quit: false,
             ready: false,
             layout: ScreenLayout::default(),
@@ -613,6 +630,8 @@ impl App {
             space: 0,
             form: None,
             confirm_delete: false,
+            purge: None,
+            purge_after: crate::purge::purge_after(session_path.as_deref()),
             view: None,
             view_selected: 0,
             view_scroll: 0,
@@ -963,6 +982,10 @@ impl App {
                     }
                     if self.tabs[index].url != old_url {
                         self.find_page_changed(state.tab_id);
+                        // The link that was pointed at went with the page.
+                        if self.hover.as_ref().is_some_and(|(tab, _)| *tab == state.tab_id) {
+                            self.hover = None;
+                        }
                     }
                     self.track_visit(self.space, index, &state, &old_title);
                 } else if let Some((space, index)) = self.stashed_tab(state.tab_id) {
@@ -1047,7 +1070,7 @@ impl App {
                 self.mode = mode;
                 if mode == Mode::Page {
                     self.cancel_edit();
-                    self.message = None;
+                    self.message = self.page_notice.take();
                     // The page was clicked: the labels on it are in the way.
                     if self.hints.as_ref().is_some_and(|h| h.count.is_some()) {
                         self.drop_hints();
@@ -1059,14 +1082,25 @@ impl App {
             Event::OpenUrl { url } => {
                 if self.ready && !url.is_empty() {
                     self.close_overlays();
-                    self.open_in_new_tab(url, String::new());
+                    // A link clicked in another app goes to the space its site belongs to.
+                    self.open_routed(url, String::new());
                 }
             }
             Event::Command { name, arg, text } => self.on_command(&name, arg, text),
             Event::FindResult { tab_id, text, count, index } => self.find_result(tab_id, &text, count, index),
             Event::NetUpdated { tab_id, reset, late, requests } => self.net_updated(tab_id, reset, late, requests),
+            Event::LinkHover { tab_id, url } => {
+                self.hover = (!url.is_empty()).then_some((tab_id, url));
+            }
             Event::Unknown => {}
         }
+    }
+
+    /// Where the link under the pointer leads, while the pointer is over a
+    /// link of the page that is on screen.
+    pub fn hovered_link(&self) -> Option<&str> {
+        let (tab_id, url) = self.hover.as_ref()?;
+        (self.page_visible() && self.current_tab_id() == Some(*tab_id) && self.palette.is_none()).then_some(url.as_str())
     }
 
     pub(crate) fn on_command(&mut self, name: &str, arg: Option<i64>, text: Option<String>) {
@@ -1114,7 +1148,7 @@ impl App {
         };
         if let Some(key) = stands_for {
             let typing = self.form.is_some() || self.history_typing || self.typed_field().is_some();
-            if typing && !self.help && (self.view.is_none() || self.history_typing) && !self.confirm_delete {
+            if typing && !self.help && (self.view.is_none() || self.history_typing) && !self.confirm_delete && self.purge.is_none() {
                 self.handle_key(key);
             }
             return;
@@ -1160,6 +1194,11 @@ impl App {
                 self.send(Request::SearchSet { engine }, Pending::SearchSet);
             }
             "sleep-others" => self.sleep_other_tabs(),
+            "purge-tabs" => {
+                self.request(Request::FocusSet { mode: Mode::Nav });
+                self.ask_purge();
+            }
+            "route-site" => self.toggle_route(),
             "welcome" => self.open_welcome(),
             "find-next" => self.find_step(false),
             "find-prev" => self.find_step(true),
@@ -1296,6 +1335,7 @@ impl App {
         let Some(index) = self.index_of_key(key) else { return };
         self.selected = index;
         self.message = None;
+        self.page_notice = None;
         self.session_dirty = true;
         self.load_due = load_at.map(|at| (key, at));
         self.ensure_active();
@@ -1421,6 +1461,14 @@ impl App {
         if input.is_empty() {
             self.cancel_edit();
             return;
+        }
+        // An address typed into a new tab goes to the space its site belongs
+        // to. A tab that already has a page stays where it is.
+        if self.current().is_some_and(TabEntry::is_blank) && !crate::resolve::is_search(&input) {
+            let url = crate::resolve::resolve(&input, &self.search_engine).unwrap_or_default();
+            if self.route_for(&url).is_some_and(|(space, _)| space != self.space) {
+                return self.open_routed(url, String::new());
+            }
         }
         self.edit = None;
         let index = self.selected;
@@ -1562,6 +1610,7 @@ impl App {
         self.cancel_edit();
         self.form = None;
         self.confirm_delete = false;
+        self.purge = None;
         // Over a view, the key reference returns to where the view came from.
         self.view = None;
         self.welcome = None;
@@ -1684,6 +1733,8 @@ impl App {
             self.handle_form_key(key);
         } else if self.confirm_delete {
             self.handle_confirm_key(key);
+        } else if self.purge.is_some() {
+            self.handle_purge_key(key);
         } else if self.edit.is_some() {
             self.handle_edit_key(key);
         } else if self.hints_have_keys() {
@@ -1729,6 +1780,7 @@ impl App {
             KeyCode::Char('o') => self.start_edit(),
             KeyCode::Char('t') => self.new_tab(),
             KeyCode::Char('x') => self.close_selected(),
+            KeyCode::Char('X') => self.ask_purge(),
             KeyCode::Char('H') => self.back(),
             KeyCode::Char('L') => self.forward(),
             KeyCode::Char('r') => self.reload(false),
@@ -1759,7 +1811,7 @@ impl App {
         if let Some(palette) = self.palette.as_ref() {
             return Some(&palette.edit);
         }
-        if self.help || self.confirm_delete || self.form.is_some() || self.view.is_some() {
+        if self.help || self.confirm_delete || self.purge.is_some() || self.form.is_some() || self.view.is_some() {
             return None;
         }
         if self.edit.is_some() {

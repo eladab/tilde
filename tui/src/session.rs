@@ -28,6 +28,10 @@ pub struct SessionTab {
     /// forward), from which the tab is brought back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// When the tab was last looked at, in seconds since 1970; 0 when that
+    /// is not known.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub seen: u64,
 }
 
 /// A space: its own tabs, colour and profile.
@@ -46,6 +50,9 @@ pub struct SessionSpace {
     /// Cookie jar shared by the space's tabs; "default" is the original one.
     #[serde(default = "default_profile")]
     pub profile: String,
+    /// The sites whose addresses open in this space (see `routes`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<String>,
     #[serde(default)]
     pub active: usize,
     #[serde(default)]
@@ -61,6 +68,10 @@ fn is_zero(n: &usize) -> bool {
 }
 
 fn is_zero_u16(n: &u16) -> bool {
+    *n == 0
+}
+
+fn is_zero_u64(n: &u64) -> bool {
     *n == 0
 }
 
@@ -144,6 +155,7 @@ mod tests {
                     background: 2,
                     art: 4,
                     profile: "work".into(),
+                    routes: vec!["github.com/acme".into()],
                     active: 1,
                     tabs: vec![
                 SessionTab {
@@ -155,6 +167,7 @@ mod tests {
                     pin_title: Some("A Mail".into()),
                     name: Some("Mail".into()),
                     state: Some("1f0e".into()),
+                    seen: 1_700_000_000,
                 },
                         SessionTab { url: "https://b.example".into(), ..Default::default() },
                     ],

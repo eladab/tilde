@@ -246,7 +246,7 @@ def wait_screen(d, predicate, what, timeout=15):
 
 class DevToolsSite(http.server.BaseHTTPRequestHandler):
     """A page that makes requests and stores things, for the dev tools to show."""
-    PAGE = b"""<!doctype html><title>devtools</title><body>dev tools test<img src="/pixel.png"><script>
+    PAGE = b"""<!doctype html><title>devtools</title><body>dev tools test<img src="/pixel.png"><script src="/app.js"></script><script>
 document.cookie = 'e2e_cookie=chocolate; path=/';
 localStorage.setItem('e2e_key', JSON.stringify({a: 1, list: [1, 2]}));
 localStorage.setItem('e2e_other', 'stays');
@@ -269,6 +269,9 @@ ws.onmessage = (e) => { window.wsGot = e.data + (ws instanceof WebSocket ? '' : 
                           "0000000d49444154789c6300010000000500010d0a2db40000000049454e44ae426082")
 
     kept_hits = 0
+    # What the requests for the page and for its script said of themselves.
+    page_cookies = []
+    script_referers = []
 
     def log_message(self, *args):
         pass
@@ -284,11 +287,15 @@ ws.onmessage = (e) => { window.wsGot = e.data + (ws instanceof WebSocket ? '' : 
 
     def do_GET(self):
         if self.path == "/":
+            DevToolsSite.page_cookies.append(self.headers.get("Cookie", ""))
             self.reply(200, "text/html; charset=utf-8", self.PAGE, [("X-Served-By", "e2e")])
+        elif self.path == "/app.js":
+            DevToolsSite.script_referers.append(self.headers.get("Referer", ""))
+            self.reply(200, "application/javascript", b"window.e2eScript = 'source_of_the_script';\n", [("X-Script", "e2e")])
         elif self.path == "/ws":
             self.websocket()
         elif self.path == "/kept":
-            self.reply(200, "text/html", b"<title>kept</title><img src='/kept.png'>")
+            self.reply(200, "text/html", b"<title>kept</title><img src='/kept.png'><a id='away' href='/target?hovered=1'>away</a>")
         elif self.path == "/kept.png":
             # Fresh for an hour: a browser has no reason to ask for it twice.
             DevToolsSite.kept_hits += 1
@@ -385,6 +392,27 @@ def devtools_checks(d):
     check("a WebSocket's messages are shown, sent and received", "↑ ping-e2e" in text and "↓ ping-e2e" in text, text[-500:])
     typ(d, "\x1b"); typ(d, "\x1b")
 
+    # What the page loads without script is asked for again to show its source.
+    asked = len(DevToolsSite.script_referers)
+    typ(d, "/app.js\r"); typ(d, "\r")
+    text = wait_screen(d, lambda t: "source_of_the_script" in t, "a script's source")
+    check("a script's source is shown, and says it was fetched again", "Fetched again by Tilde" in text, text[-500:])
+    check("the script was asked for once more, as from its page",
+          len(DevToolsSite.script_referers) == asked + 1 and DevToolsSite.script_referers[-1] == f"http://127.0.0.1:{port}/",
+          str(DevToolsSite.script_referers))
+    typ(d, "h"); typ(d, "h")
+    text = wait_screen(d, lambda t: "General" in t and "x-script" in t.lower(), "the script's headers")
+    row = next((line for line in text.splitlines() if "x-script" in line.lower()), "")
+    check("a script's status and headers are shown, from the second fetch", "e2e" in row and "200" in text, text[-500:])
+    typ(d, "l"); typ(d, "l")
+    typ(d, "\x1b"); typ(d, "\x1b")
+    typ(d, "f"); typ(d, "f")
+    typ(d, "\r")
+    text = wait_screen(d, lambda t: "document.cookie" in t and "Fetched again by Tilde" in t, "the document's source")
+    check("a document's source is shown", "<!doctype html>" in text, text[-500:])
+    check("the document was asked for with the page's cookies", "e2e_cookie=chocolate" in DevToolsSite.page_cookies[-1], str(DevToolsSite.page_cookies))
+    typ(d, "\x1b"); typ(d, "\x1b")
+
     typ(d, "\t")
     text = wait_screen(d, lambda t: "e2e_cookie" in t and "http_only_cookie" in t, "the site's cookies")
     check("storage lists the site's cookies, including one scripts cannot read", "chocolate" in text and "secret" in text)
@@ -432,6 +460,12 @@ def devtools_checks(d):
         time.sleep(0.2)
     check("Cmd+Shift+R reloads from origin", DevToolsSite.kept_hits == plain + 2 and js(d, "String(window.__mark)") == "undefined",
           f"{plain} -> {DevToolsSite.kept_hits}")
+    # The address of the link under the pointer is shown in the status line.
+    js(d, "document.getElementById('away').dispatchEvent(new MouseEvent('mouseover', {bubbles: true, composed: true})); 1")
+    text = wait_screen(d, lambda t: "/target?hovered=1" in t.splitlines()[-1], "the address of the link pointed at")
+    check("pointing at a link shows where it leads in the status line", f"http://127.0.0.1:{port}/target?hovered=1" in text.splitlines()[-1])
+    js(d, "document.getElementById('away').dispatchEvent(new MouseEvent('mouseout', {bubbles: true, composed: true})); 1")
+    wait_screen(d, lambda t: "/target?hovered=1" not in t, "the status line without the address")
     nav(d)
     typ(d, "x")
     wait(d, lambda s: len(s["tabs"]) == count, "the dev tools test tab closed")
@@ -504,7 +538,8 @@ def reach_checks(d):
         key(d, "\uf702", "shift", 123)
     typ(d, "X")
     text = wait_screen(d, lambda t: "X" in t.split("abcdef.")[-1][:8], "typing over a selection")
-    check("Shift+arrows select in the address field, and typing replaces it", "abcdef.X " in text)
+    check("Shift+arrows select in the address field, and typing replaces it", "abcdef.X " in text,
+          next((line for line in text.splitlines() if "abcdef" in line), ""))
     key(d, "\uf702", "shift+alt", 123)
     typ(d, "Y")
     text = wait_screen(d, lambda t: "Y" in t.split("abcdef.")[-1][:8], "typing over a selected word")

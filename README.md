@@ -163,6 +163,7 @@ In NAV mode:
 | `/` | Find in the page |
 | `o` | Edit the URL |
 | `t` / `x` / `u` | New tab / close tab / reopen the tab closed last |
+| `X` | Purge old and duplicate tabs of the space (lists them and asks first) |
 | `m` | Mute or unmute the tab |
 | `H` / `L` | Back / forward |
 | `r` | Reload, or stop while loading |
@@ -269,6 +270,33 @@ that no longer exist are removed at launch.
 The time is `discard_after_minutes` in `settings.json` (see
 [Settings](#settings)); `0` never puts a tab to sleep.
 
+### Purging old tabs
+
+`X` (or **Purge Old Tabs…** in the Tabs menu, or the palette) closes the tabs
+that have piled up in the space that is showing, by three plain rules. Other
+spaces are left alone; purge each from within it:
+
+- **Duplicates.** Of several tabs on the same page (the address,
+  less its `#fragment`), the one looked at last stays.
+- **Old tabs.** A tab nobody has looked at for 7 days is closed.
+- **Passed over.** A tab nobody has looked at for 2 days is closed when the
+  space has another tab of the same site that was looked at since.
+
+Never closed: pinned tabs, tabs you gave a name, the tab that is showing, and
+tabs that are playing sound or on a call.
+
+Before anything is closed the page area lists what would be, with the reason
+for each; `y` closes them and any other key keeps them. The rules are blunt on
+purpose and will now and then close a tab you wanted: `u` reopens the closed
+tabs one at a time, the last closed first, and the palette lists them, until
+Tilde is quit.
+
+"Looked at" is when the tab was last the one showing, and for a tab opened
+behind the others, when it was opened. It is kept in the session. A tab from a
+session written before this was recorded goes by the last visit the history has
+of its page. The 7 days are `purge_after_days` in `settings.json`; `0` leaves
+tabs their age, and a purge then closes only duplicates.
+
 ### Content blocking
 
 Requests to advertising and tracking networks are blocked, in WebKit itself
@@ -298,6 +326,14 @@ does not read the element-hiding rules of lists such as EasyList.
 - A site that asks for a client certificate is shown the identities in the
   keychain to choose from.
 
+### Where a link leads
+
+While the pointer is over a link in the page, the status line shows the
+address it leads to, from the left edge, after the mode: the tab count and
+anything else said there make way for it, and the keys at the right stay when
+there is room for both. A small script in each page, apart from the page's
+own, reports the link under the pointer; nothing else about the page is read.
+
 ### Sound, zoom and icons
 
 A tab that is playing sound shows `♪` at the end of its row; `m` (or
@@ -319,6 +355,7 @@ every key in it:
 ```json
 {
   "discard_after_minutes": 30,
+  "purge_after_days": 7,
   "content_blocking": true,
   "search_engine": "duckduckgo",
   "blocklist_url": "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext"
@@ -339,7 +376,8 @@ Search Engine**, or "Search with…" in the command palette.
 ### Default browser
 
 Tilde opens web links and HTML files for other apps: each becomes a new tab of
-the space that is showing. To make it the default browser, install it in
+the space that is showing, or of the space its site belongs to (see
+[Sites of a space](#sites-of-a-space)). To make it the default browser, install it in
 `/Applications` (from the disk image), open it once, then either choose
 **Tilde → Make Tilde the Default Browser…** or pick Tilde under System Settings
 → Desktop & Dock → Default web browser. macOS asks you to confirm.
@@ -368,6 +406,9 @@ Each space has:
   spaces, give them the same profile name; `default` is the profile of the
   first space. Changing a space's profile reopens its tabs in the new one.
 
+- **Sites**, optionally: the sites whose addresses open in this space (see
+  below).
+
 The space editor previews colour, background and art in the window as you move
 through the choices; Escape discards them. Backgrounds and pieces are defined
 in `tui/src/art.rs`: a piece is a grid of characters and a palette, so adding
@@ -377,6 +418,35 @@ Deleting a space closes its tabs. The profile's data stays on disk, so a space
 made later with the same profile name is signed in again. There is no way yet
 to move a tab between spaces or to erase a profile. The command palette finds
 and goes to a tab of any space.
+
+### Sites of a space
+
+A space can be given sites, and an address of one of them then opens in that
+space, and so with that space's logins, whichever space is showing. Work's
+issue tracker opens in Work when its link is clicked in a chat app.
+
+The sites are the last field of the space editor (`e`), separated by commas:
+
+```
+github.com/acme, corp.example, localhost:3000
+```
+
+A site is a host, optionally followed by the start of a path. A host stands
+for its subdomains too (`corp.example` is also `wiki.corp.example`), and a path
+for everything under it (`github.com/acme` is also `github.com/acme/site/pulls`,
+but not `github.com/acme-labs`). When sites of several spaces fit an address,
+the longest host wins, then the longest path. **Open This Site in This Space,
+or Stop** (Spaces menu, or the palette) adds the site of the page that is
+showing to the space that is showing, or takes it out again.
+
+What is sent to its space: a link opened by another app, an address typed into
+a new tab, and a page or an address opened from the command palette. Tilde
+switches to the space and says why in the status line. What is not: a link
+followed inside a page, and a new address typed into a tab that already has a
+page, which both stay in the tab they are in; and a search, which belongs to
+the space it is made in.
+
+The sites are kept with the space, in the session.
 
 ### Pinned tabs
 
@@ -512,8 +582,22 @@ three things it can see:
 | Request | What is shown |
 |---|---|
 | `fetch`, `XMLHttpRequest`, `WebSocket` | Everything the page's own script could see: the headers it set, the body it sent, status, response headers and the response body when it is text (the first 512 KB of it). A script that Tilde adds to pages while the pane is open records these |
-| The document of a page or frame | Status, response headers, type, size and time, from WebKit's navigation callbacks. Not its body |
-| Everything else (scripts, styles, images, fonts, media) | Address, time, and size when the server allows it to be measured, from WebKit's resource timings. No status, headers or body; `cache` in the size column means it was not fetched at all |
+| The document of a page or frame | Status, response headers, type, size and time, from WebKit's navigation callbacks. Its source, fetched again (see below) |
+| Scripts and stylesheets | Address, time, and size when the server allows it to be measured, from WebKit's resource timings. Their source, status and response headers, fetched again |
+| Everything else (images, fonts, media) | Address, time and size, from WebKit's resource timings. No status, headers or body; `cache` in the size column means it was not fetched at all |
+
+WebKit does not hand an app the body of what a page loads itself, so to show
+the source of a document, a script or a stylesheet, Tilde asks the server for
+it once more when the request's details are first opened. That second request
+is Tilde's, not the page's: it is a `GET`, sent with the page's user agent,
+and with the profile's cookies when it goes to the page's own site, so a page
+behind a login shows as you see it. The Response part says that it was fetched
+again; for a script or a stylesheet the status and headers are from that
+second fetch too, and the Headers part says so. What it shows is what the
+server sends now, which for a page that changes may not be what the page got.
+A document that answered a `POST` is never asked for twice: of the page the tab
+is on, the page as it stands (after its scripts have run) is shown in its
+place. The first 1 MB of a source is kept.
 
 Never shown: the headers WebKit adds itself (cookies, user agent, and the
 like), response headers a server on another origin does not expose to scripts,

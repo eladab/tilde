@@ -47,6 +47,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("search-with-ecosia", "Search with Ecosia", ""),
     ("search-with-kagi", "Search with Kagi", ""),
     ("sleep-others", "Put the other tabs to sleep", ""),
+    ("purge-tabs", "Purge this space's old tabs: duplicates, and tabs long unused", "X"),
+    ("route-site", "Open this site in this space from now on, or stop", ""),
     ("history", "History", "⌘Y"),
     ("downloads", "Downloads", "⌥⌘L"),
     ("devtools", "Developer tools", "⌥⌘I"),
@@ -310,7 +312,7 @@ impl App {
         let Some(action) = palette.items.get(palette.selected).map(|item| item.action.clone()) else { return };
         // What follows decides where the keys go, not the closing.
         let came_from_page = std::mem::take(&mut palette.return_to_page);
-        let acts_on_page = matches!(action, Action::Command("reload" | "reload-from-origin" | "back" | "forward" | "toggle-mute" | "toggle-blocking" | "toggle-pin" | "toggle-sidebar" | "sleep-others"));
+        let acts_on_page = matches!(action, Action::Command("reload" | "reload-from-origin" | "back" | "forward" | "toggle-mute" | "toggle-blocking" | "toggle-pin" | "toggle-sidebar" | "sleep-others" | "route-site"));
         self.close_palette();
         match action {
             Action::Tab { space, key } => {
@@ -328,10 +330,16 @@ impl App {
                 self.reopen_closed(index);
                 self.focus_on_create = self.current().map(|t| t.key);
             }
-            Action::Visit { url, title } => self.open_in_new_tab(url, title),
+            Action::Visit { url, title } => self.open_routed(url, title),
             Action::Go(input) => {
+                let search = is_search(&input);
                 let url = resolve(&input, &self.search_engine).unwrap_or(input);
-                self.open_in_new_tab(url, String::new());
+                // A search is of the space it is made in, whatever engine it goes to.
+                if search {
+                    self.open_in_new_tab(url, String::new());
+                } else {
+                    self.open_routed(url, String::new());
+                }
             }
             Action::Command(name) => {
                 self.on_command(name, None, None);

@@ -132,6 +132,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ta
     private let passwordFill = PasswordFill()
     /// Records pages' requests while the dev tools are open.
     private lazy var network = NetworkMonitor(store: store)
+    private let linkHover = LinkHover()
     private var updates: Updates?
     /// Addresses other apps asked us to open before the TUI could take them.
     private var urlsToOpen: [URL] = []
@@ -203,6 +204,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ta
         }
         store.monitor = network
         store.blocker = blocker
+        store.hover = linkHover
+        linkHover.onChange = { [weak self] webView, address in
+            guard let self, let tab = self.store.tab(for: webView) else { return }
+            self.emit("link.hover", ["tab_id": tab.id, "url": address])
+        }
         store.states = states
         store.zoom = zoomLevels
         store.favicons = favicons
@@ -1150,7 +1156,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ta
 
         case "net.get":
             return withTab { tab in
-                guard let number = req.int("request_id"), let request = network.request(number, of: tab.id) else {
+                guard let number = req.int("request_id"), let request = network.request(number, of: tab) else {
                     return Wire.failure(id: id, "no such request")
                 }
                 return Wire.reply(id: id, ["request": request])

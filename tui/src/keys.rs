@@ -13,6 +13,7 @@ pub const NAV: &[(&str, &str)] = &[
     ("o", "Edit the address"),
     ("t", "New tab"),
     ("x / u", "Close tab (a pinned tab is unloaded) / reopen it"),
+    ("X", "Purge the space's old and duplicate tabs (asks)"),
     ("m", "Mute or unmute the tab"),
     ("H / L", "Back / forward"),
     ("r", "Reload, or stop while loading"),

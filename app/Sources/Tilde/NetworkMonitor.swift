@@ -10,7 +10,9 @@ import TildeCore
 ///   which gives those calls in full, bodies included;
 /// - the same script reads WebKit's resource timings, which give every
 ///   other request's address, size and duration but nothing more;
-/// - the navigation delegate gives each document's status and headers.
+/// - the navigation delegate gives each document's status and headers;
+/// - the source of a document, a script or a stylesheet is asked for again
+///   when its details are opened (`SourceFetcher`), since WebKit keeps it.
 ///
 /// Nothing is put in any page until the dev tools are opened, and when they
 /// are closed the pages get their own `fetch`, `XMLHttpRequest` and
@@ -56,6 +58,9 @@ final class NetworkMonitor: NSObject, WKScriptMessageHandler {
     private var frameRequests: [TabID: [String: Navigation]] = [:]
     /// Tabs about to show Tilde's own "can't open this page", which is not a page of its own.
     private var showingFailure = Set<TabID>()
+    /// Requests whose source has been asked for again, or is not to be.
+    private var sourced: [TabID: Set<Int>] = [:]
+    private let fetcher = SourceFetcher()
 
     init(store: TabStore) {
         self.store = store
@@ -94,6 +99,7 @@ final class NetworkMonitor: NSObject, WKScriptMessageHandler {
         navigations = [:]
         frameRequests = [:]
         showingFailure = []
+        sourced = [:]
         late = []
     }
 
@@ -109,6 +115,7 @@ final class NetworkMonitor: NSObject, WKScriptMessageHandler {
         navigations[id] = nil
         frameRequests[id] = nil
         showingFailure.remove(id)
+        sourced[id] = nil
         late.remove(id)
         if watched == id { watched = nil }
     }
@@ -127,7 +134,88 @@ final class NetworkMonitor: NSObject, WKScriptMessageHandler {
     /// Whether the tab's page was loaded before recording began.
     func isLate(_ id: TabID) -> Bool { late.contains(id) }
 
-    func request(_ request: Int, of id: TabID) -> [String: Any]? { logs[id]?.full(request) }
+    /// Everything known about a request. The first time this is asked of a
+    /// document, a script or a stylesheet, its source is sent for, and the
+    /// request is reported as changed once that has come.
+    func request(_ request: Int, of tab: Tab) -> [String: Any]? {
+        guard let log = logs[tab.id], let full = log.full(request) else { return nil }
+        guard Self.lacksSource(full), sourced[tab.id, default: []].insert(request).inserted else { return full }
+        // Said until the answer takes its place.
+        log.update(request, ["response_note": "Asking for it again to show its content…"])
+        fetchSource(of: request, in: tab, record: full)
+        return log.full(request)
+    }
+
+    // MARK: Source
+
+    /// Whether a request is one whose content WebKit keeps to itself and
+    /// that can be asked for again without harm: a page or a frame, a
+    /// script or a stylesheet, fetched with GET and done.
+    private static func lacksSource(_ record: [String: Any]) -> Bool {
+        guard ["document", "timing"].contains(record["detail"] as? String ?? ""),
+              ["doc", "js", "css"].contains(record["kind"] as? String ?? ""),
+              record["state"] as? String == "done",
+              (record["response_body"] as? String ?? "").isEmpty,
+              let url = URL(string: record["url"] as? String ?? ""),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return true
+    }
+
+    private func fetchSource(of request: Int, in tab: Tab, record: [String: Any]) {
+        guard let url = URL(string: record["url"] as? String ?? "") else { return }
+        let id = tab.id
+        let document = record["kind"] as? String == "doc"
+        let method = record["method"] as? String ?? "GET"
+        // What a POST was answered with cannot be asked for twice.
+        guard method == "GET" || method.isEmpty else {
+            return showPage(of: request, in: tab, url: url, because: "It answered a \(method), which Tilde does not send again.")
+        }
+        fetcher.fetch(url, document: document, for: tab.webView) { [weak self, weak tab] source in
+            guard let self, self.enabled, let log = self.logs[id] else { return }
+            guard let text = source.text else {
+                let problem = source.problem ?? "Nothing came back."
+                if document, let tab { return self.showPage(of: request, in: tab, url: url, because: problem) }
+                log.update(request, ["response_note": "Tilde asked for it again to show its content, without success: \(problem)"])
+                return self.report(id, [request])
+            }
+            var note = "Fetched again by Tilde to show it: WebKit keeps what a page loads without script to itself. This is what the server sends now"
+            note += source.status >= 400 ? ", and this time it answered \(source.status)." : "."
+            var fields: [String: Any] = ["response_body": text, "response_truncated": source.truncated, "response_note": note]
+            // Of a script or a stylesheet there was only the timing: the rest is from this fetch too.
+            if record["detail"] as? String == "timing" {
+                fields["detail"] = "again"
+                fields["response_headers"] = source.headers
+                if (record["status"] as? Int ?? 0) == 0, source.status > 0 { fields["status"] = source.status }
+                if (record["mime"] as? String ?? "").isEmpty { fields["mime"] = source.mime }
+                if record["body_size"] == nil { fields["body_size"] = source.bytes }
+            }
+            log.update(request, fields)
+            self.report(id, [request])
+        }
+    }
+
+    /// Shows the page as it stands in place of what the server sent, for a
+    /// document that cannot be fetched again. Only the page the tab is on
+    /// can be shown so; of a frame, or of a page since left, the reason is all.
+    private func showPage(of request: Int, in tab: Tab, url: URL, because reason: String) {
+        let id = tab.id
+        let failed = "Its source could not be fetched again to show it. \(reason)"
+        guard tab.webView.url == url else {
+            logs[id]?.update(request, ["response_note": failed])
+            return report(id, [request])
+        }
+        tab.webView.evaluateJavaScript("document.documentElement.outerHTML", in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, self.enabled, let log = self.logs[id] else { return }
+            var fields: [String: Any] = ["response_note": failed]
+            if case .success(let value) = result, let html = value as? String, !html.isEmpty {
+                fields["response_body"] = html
+                fields["response_truncated"] = html.count > NetLog.maxBody
+                fields["response_note"] = "This is the page as it stands now, after its scripts have run, and not what the server sent. \(reason)"
+            }
+            log.update(request, fields)
+            self.report(id, [request])
+        }
+    }
 
     func clear(_ id: TabID) { logs[id]?.clear() }
 
@@ -202,6 +290,8 @@ final class NetworkMonitor: NSObject, WKScriptMessageHandler {
         }
         if !shown { fields["response_note"] = "Saved as a download." }
         let id = log.add(fields)
+        // A file that was saved is not fetched a second time to be shown.
+        if !shown { sourced[tab.id, default: []].insert(id) }
         if main && shown {
             navigation.record = id
             navigation.responded = true

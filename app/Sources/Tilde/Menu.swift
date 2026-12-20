@@ -144,6 +144,7 @@ enum MainMenu {
         command(tabs, "Rename Tab…", "rename-tab", key: "")
         command(tabs, "Mute or Unmute Tab", "toggle-mute", key: "m", mods: [.command, .option])
         command(tabs, "Put the Other Tabs to Sleep", "sleep-others", key: "")
+        command(tabs, "Purge Old Tabs…", "purge-tabs", key: "")
         tabs.addItem(.separator())
         for n in 1...9 {
             command(tabs, n == 9 ? "Last Tab" : "Tab \(n)", "select-tab", key: "\(n)", arg: n)
@@ -153,6 +154,7 @@ enum MainMenu {
         command(spaces, "New Space…", "new-space", key: "N")
         command(spaces, "Edit Space…", "edit-space", key: "")
         command(spaces, "Delete Space…", "delete-space", key: "")
+        command(spaces, "Open This Site in This Space, or Stop", "route-site", key: "")
         spaces.addItem(.separator())
         let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
         let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)

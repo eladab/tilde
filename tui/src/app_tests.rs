@@ -967,6 +967,8 @@ fn editing_a_space_changes_name_colour_and_profile() {
     // Changing the profile closes the pages and reopens the selected one in it.
     key(&mut app, 'e');
     press(&mut app, KeyCode::BackTab);
+    assert_eq!(app.form.as_ref().unwrap().field, FormField::Sites);
+    press(&mut app, KeyCode::BackTab);
     assert_eq!(app.form.as_ref().unwrap().field, FormField::Profile);
     app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
     type_text(&mut app, "me");
@@ -1290,7 +1292,7 @@ fn the_space_editor_and_the_delete_question_are_drawn_in_the_page_area() {
     key(&mut app, 'n');
 
     key(&mut app, '?');
-    let screen = render(&mut app, 120, 30);
+    let screen = render(&mut app, 120, 31);
     assert!(screen.contains("Previous / next space") && screen.contains("Edit space") && screen.contains("NAV mode"));
     // Small windows must not panic.
     for (w, h) in [(1, 1), (30, 5), (40, 12), (60, 8)] {
@@ -2469,4 +2471,153 @@ fn the_search_engine_is_chosen() {
     type_text(&mut app, "tilde");
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.current().unwrap().url, "https://kagi.com/search?q=tilde");
+}
+
+#[test]
+fn addresses_open_in_the_space_their_site_belongs_to() {
+    let (mut app, engine) = start();
+    new_space(&mut app, "Work", "");
+    press(&mut app, KeyCode::Esc);
+    // The space editor's last field lists the space's sites.
+    key(&mut app, 'e');
+    press(&mut app, KeyCode::BackTab);
+    type_text(&mut app, "https://GitHub.com/acme/, *.corp.example");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.spaces[1].routes, ["github.com/acme", "corp.example"]);
+    assert_eq!(app.session().spaces[1].routes, ["github.com/acme", "corp.example"]);
+    key(&mut app, 'e');
+    assert_eq!(app.form.as_ref().unwrap().sites, "github.com/acme, corp.example");
+    press(&mut app, KeyCode::Esc);
+    command(&mut app, "prev-space");
+    assert_eq!(app.space, 0);
+
+    // A link clicked in another app goes to the space, and to its profile.
+    app.handle_line(r#"{"event":"open-url","url":"https://github.com/acme/repo/pull/3"}"#);
+    assert_eq!(app.space, 1);
+    assert_eq!(urls(&app), vec!["https://github.com/acme/repo/pull/3"], "the space's empty tab made way");
+    assert_eq!(last_request(&engine, "tab.create").unwrap()["profile"], "work");
+    assert!(app.message.as_deref().unwrap().contains("~/Work"));
+    // One that belongs nowhere opens where the user is.
+    command(&mut app, "prev-space");
+    app.handle_line(r#"{"event":"open-url","url":"https://github.com/someone-else"}"#);
+    assert_eq!(app.space, 0);
+    assert_eq!(app.current().unwrap().url, "https://github.com/someone-else");
+
+    // So does an address typed into a new tab; a search stays.
+    let before = app.tabs.len();
+    open(&mut app, "docs.corp.example/handbook");
+    assert_eq!(app.space, 1);
+    assert_eq!(app.current().unwrap().url, "https://docs.corp.example/handbook");
+    assert_eq!(app.spaces[0].tabs.len(), before, "no empty tab is left behind");
+    command(&mut app, "prev-space");
+    open(&mut app, "corp example handbook");
+    assert_eq!(app.space, 0);
+
+    // The command gives the site of the page showing to this space. The
+    // closer fit still wins: a longer path, then the space showing.
+    app.select(app.tabs.iter().position(|t| t.url == "https://github.com/someone-else").unwrap());
+    command(&mut app, "route-site");
+    assert_eq!(app.spaces[0].routes, ["github.com"]);
+    assert_eq!(app.route_for("https://github.com/acme/x").map(|(space, _)| space), Some(1));
+    assert_eq!(app.route_for("https://gist.github.com/x").map(|(space, _)| space), Some(0));
+    command(&mut app, "route-site");
+    assert!(app.spaces[0].routes.is_empty());
+    assert_eq!(app.route_for("https://gist.github.com/x"), None);
+}
+
+#[test]
+fn a_purge_closes_duplicates_and_old_tabs_after_asking() {
+    let (mut app, engine) = three_tabs();
+    app.now_override = Some(NOW);
+    rest(&mut app);
+    assert!(app.tabs.iter().all(|t| t.seen == NOW), "tabs are as old as when they were first noted");
+    assert_eq!(app.session().spaces[0].tabs[0].seen, NOW);
+    key(&mut app, 'X');
+    assert!(app.purge.is_none());
+    assert!(app.message.as_deref().unwrap().starts_with("Nothing to purge"));
+
+    // A second tab on a page, and a tab nobody has looked at for eight days.
+    open(&mut app, "a.example");
+    command(&mut app, "toggle-mode");
+    app.tabs[0].seen = NOW - 8 * 86_400;
+    key(&mut app, 'X');
+    let found: Vec<(String, crate::purge::Why)> = app.purge.as_ref().unwrap().iter().map(|c| (c.label.clone(), c.why)).collect();
+    assert_eq!(found, [("webkit.org".to_string(), crate::purge::Why::Stale), ("a.example".to_string(), crate::purge::Why::Duplicate)]);
+    assert!(!app.page_visible(), "the question takes the place of the page");
+    let screen = render(&mut app, 120, 30);
+    println!("{screen}");
+    assert!(screen.contains("Purge 2 tabs of ~/Home?") && screen.contains("1 duplicate · 1 not looked at for 7 days or more"));
+    assert!(screen.contains("8 days") && screen.contains("y  close them"));
+    for (w, h) in [(1, 1), (30, 5), (60, 9), (200, 60)] {
+        render(&mut app, w, h);
+    }
+
+    // Any key but y keeps them.
+    key(&mut app, 'n');
+    assert!(app.purge.is_none() && app.page_visible());
+    assert_eq!(app.tabs.len(), 4);
+
+    key(&mut app, 'X');
+    key(&mut app, 'y');
+    assert_eq!(urls(&app), vec!["https://b.example", "https://a.example"]);
+    assert_eq!(app.selected, 1, "the tab that was showing still is");
+    assert_eq!(engine.borrow().tab_ids().len(), 2);
+    assert!(app.page_visible());
+    assert_eq!(app.message.as_deref(), Some("Closed 2 tabs. u reopens them, the last closed first."));
+    key(&mut app, 'u');
+    assert_eq!(app.tabs.len(), 3);
+}
+
+#[test]
+fn a_purge_is_of_the_space_showing_and_spares_pinned_tabs() {
+    let (mut app, _engine) = three_tabs();
+    app.now_override = Some(NOW);
+    rest(&mut app);
+    app.select(0);
+    key(&mut app, 'p');
+    for tab in app.tabs.iter_mut() {
+        tab.seen = NOW - 30 * 86_400;
+    }
+    // From another space there is nothing to purge: these tabs are not its own.
+    new_space(&mut app, "Work", "");
+    press(&mut app, KeyCode::Esc);
+    key(&mut app, 'X');
+    assert!(app.purge.is_none());
+    assert_eq!(app.spaces[0].tabs.len(), 3);
+    command(&mut app, "prev-space");
+    // The space was just come back to, on its pinned tab.
+    assert_eq!(app.selected, 0);
+    key(&mut app, 'X');
+    key(&mut app, 'y');
+    assert_eq!(urls(&app), vec![HOME_URL], "only the pinned tab is left");
+}
+
+#[test]
+fn the_link_under_the_pointer_is_named_in_the_status_line() {
+    let (mut app, _engine) = three_tabs();
+    let tab_id = app.current_tab_id().unwrap();
+    let status = |app: &mut App| render(app, 120, 30).lines().last().unwrap().to_string();
+    assert!(status(&mut app).starts_with(" NAV  3 tabs"));
+
+    app.handle_line(&format!(r#"{{"event":"link.hover","tab_id":{tab_id},"url":"https://b.example/docs/page?x=1"}}"#));
+    let line = status(&mut app);
+    assert!(line.starts_with(" NAV  https://b.example/docs/page?x=1 "), "{line}");
+    assert!(line.contains("j/k tabs"), "the keys keep their place: {line}");
+    // A long address is cut short of the keys.
+    let long = format!("https://b.example/{}", "x".repeat(300));
+    app.handle_line(&format!(r#"{{"event":"link.hover","tab_id":{tab_id},"url":"{long}"}}"#));
+    let line = status(&mut app);
+    assert!(line.contains("… ") && line.contains("j/k tabs"), "{line}");
+
+    // It is of the page on screen: another tab does not show it, and it
+    // goes when the pointer leaves the link or the tab goes elsewhere.
+    app.select(0);
+    assert_eq!(app.hovered_link(), None);
+    app.select(2);
+    assert!(app.hovered_link().is_some());
+    app.handle_line(&format!(r#"{{"event":"link.hover","tab_id":{tab_id},"url":""}}"#));
+    assert!(status(&mut app).starts_with(" NAV  3 tabs"));
+    app.handle_line(&format!(r#"{{"event":"link.hover","tab_id":{tab_id},"url":"https://b.example/next"}}"#));
+    app.handle_line(&format!(r#"{{"event":"tab.updated","tab_id":{tab_id},"url":"https://b.example/next"}}"#));
+    assert_eq!(app.hovered_link(), None);
 }
